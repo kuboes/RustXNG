@@ -339,22 +339,49 @@ impl Connection {
     }
 
     fn read_reply(&mut self) -> Result<Reply, EngineError> {
-        self.read_reply_bounded(0)
+        // One reply never claims more wire bytes than the bulk ceiling in
+        // total: per-item caps alone let `*N` ask for N separate max bulks.
+        let mut budget = crate::cache::MAX_REPLY_TOTAL;
+        self.read_reply_bounded(0, &mut budget)
     }
 
-    fn read_reply_bounded(&mut self, depth: usize) -> Result<Reply, EngineError> {
+    fn charge_reply(budget: &mut usize, cost: usize) -> Result<(), EngineError> {
+        *budget = budget.checked_sub(cost).ok_or_else(|| {
+            EngineError::Message(format!(
+                "valkey: reply larger than {} bytes",
+                crate::cache::MAX_REPLY_TOTAL
+            ))
+        })?;
+        Ok(())
+    }
+
+    fn read_reply_bounded(
+        &mut self,
+        depth: usize,
+        budget: &mut usize,
+    ) -> Result<Reply, EngineError> {
         if depth > MAX_REPLY_DEPTH {
             return Err(EngineError::Message(format!(
                 "valkey: reply nested deeper than {MAX_REPLY_DEPTH}"
             )));
         }
         let mut line = String::new();
-        self.reader.read_line(&mut line).map_err(Self::io_error)?;
+        std::io::Read::take(&mut self.reader, crate::cache::MAX_LINE_LENGTH as u64)
+            .read_line(&mut line)
+            .map_err(Self::io_error)?;
         if line.is_empty() {
             return Err(EngineError::Message("valkey: connection closed".into()));
         }
-        let marker = line.chars().next().unwrap_or(' ');
-        let rest = line[1..].trim_end().to_string();
+        if !line.ends_with('\n') {
+            return Err(EngineError::Message(format!(
+                "valkey: header line longer than {}",
+                crate::cache::MAX_LINE_LENGTH
+            )));
+        }
+        Self::charge_reply(budget, line.len())?;
+        let mut chars = line.chars();
+        let marker = chars.next().unwrap_or(' ');
+        let rest = chars.as_str().trim_end().to_string();
         Ok(match marker {
             '+' => Reply::Simple(rest),
             '-' => return Err(EngineError::Message(format!("valkey: {rest}"))),
@@ -362,6 +389,7 @@ impl Connection {
             '$' => match resp_bulk_length(&rest)? {
                 None => Reply::Nil,
                 Some(length) => {
+                    Self::charge_reply(budget, length)?;
                     let mut buffer = vec![0u8; length + 2];
                     self.reader
                         .read_exact(&mut buffer)
@@ -372,9 +400,10 @@ impl Connection {
             },
             '*' => {
                 let count = resp_element_count(&rest)?;
+                Self::charge_reply(budget, count)?;
                 let mut items = Vec::new();
                 for _ in 0..count {
-                    items.push(self.read_reply_bounded(depth + 1)?);
+                    items.push(self.read_reply_bounded(depth + 1, budget)?);
                 }
                 Reply::Array(items)
             }
@@ -549,6 +578,16 @@ mod tests {
             error.to_string().contains("nested deeper"),
             "unexpected error: {error}"
         );
+    }
+
+    #[test]
+    fn a_multibyte_reply_marker_does_not_panic() {
+        // U+05E0 is the two-byte UTF-8 sequence d7 a0; with LF it is the
+        // fuzz input that used to split the scalar at byte 1.
+        let (port, _requests) = stub(vec!["\u{05e0}\n"]);
+        let engine = engine_at(port, "", true);
+        let items = engine.search_offline(&parsed("user1"), 1).expect("search");
+        assert!(items.is_empty());
     }
 
     #[test]
@@ -743,5 +782,39 @@ mod tests {
             }
             _ => panic!("expected a result"),
         }
+    }
+
+    #[test]
+    fn a_header_line_beyond_the_cap_fails_the_search() {
+        let oversized: &'static str =
+            Box::leak(format!("+{}\r\n", "x".repeat(40 * 1024)).into_boxed_str());
+        let (port, _requests) = stub(vec![oversized]);
+        let engine = engine_at(port, "", true);
+        let error = engine
+            .search_offline(&parsed("user1"), 1)
+            .expect_err("a header line that never ends must be bounded");
+        assert!(
+            error.to_string().contains("header line longer"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn a_reply_beyond_the_total_budget_fails_the_search() {
+        // Two separately-legal 64 MiB bulks would clear the per-item cap
+        // while asking for 128 MiB in total — the reply-level budget says no.
+        let payload = "x".repeat(crate::cache::MAX_REPLY_TOTAL);
+        let reply: &'static str = Box::leak(
+            format!("*2\r\n${}\r\n{}\r\n+OK\r\n", payload.len(), payload).into_boxed_str(),
+        );
+        let (port, _requests) = stub(vec![reply]);
+        let engine = engine_at(port, "", true);
+        let error = engine
+            .search_offline(&parsed("user1"), 1)
+            .expect_err("the reply as a whole must be budgeted");
+        assert!(
+            error.to_string().contains("larger than"),
+            "unexpected error: {error}"
+        );
     }
 }

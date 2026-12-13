@@ -57,11 +57,12 @@ jobs:
       sha: ${{ steps.plan.outputs.sha }}
       matrix: ${{ steps.plan.outputs.matrix }}
       targets: ${{ steps.plan.outputs.targets }}
+      dry_run: ${{ steps.plan.outputs.dry_run }}
     steps:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - id: plan
@@ -100,6 +101,7 @@ jobs:
             done
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "dry_run=$DRY_RUN" >> "$GITHUB_OUTPUT"
           python3 - <<'PY'
           import json, os
           from pathlib import Path
@@ -110,7 +112,7 @@ jobs:
               out.write('matrix=' + json.dumps({'include': targets}, separators=(',', ':')) + '\n')
               out.write('targets=' + ' '.join(target['target'] for target in targets) + '\n')
           PY
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.plan.outputs.sha }}
           path: source
@@ -154,8 +156,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
           path: source
@@ -235,8 +237,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
           path: source
@@ -292,7 +294,7 @@ jobs:
           read -r -a targets <<< "$TARGETS"
           python3 tools/release_tools.py verify --tag "$RELEASE_TAG" --dist "$RUNNER_TEMP/verify" --sha "$SOURCE_SHA" --targets "${targets[@]}"
           echo 'published=false' >> "$GITHUB_OUTPUT"
-      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: ${{ !inputs.dry_run && steps.stage.outputs.published != 'true' && needs.plan.outputs.sha == github.sha }}
         with:
           subject-path: dist/*
@@ -322,9 +324,9 @@ jobs:
       contents: write
       packages: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -357,3 +359,35 @@ jobs:
           if [ "$PUBLISHED" != true ]; then gh release edit "$RELEASE_TAG" --draft=false --latest; fi
           minor="${RELEASE_TAG%.*}"
           docker buildx imagetools create --tag "$image:latest" --tag "$image:${minor#v}" "$image@$DIGEST"
+
+  publish-crates:
+    # A crates.io version can never be replaced, so this waits for the GitHub
+    # release to be live and never runs for a dry run.
+    needs: [plan, stage, publish]
+    if: ${{ needs.plan.outputs.dry_run != 'true' && needs.stage.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          path: source
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - name: Publish the release commit to crates.io
+        working-directory: source
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo 'CARGO_REGISTRY_TOKEN is not configured; skipping the crates.io publish.' >&2
+            exit 0
+          fi
+          version="${RELEASE_TAG#v}"
+          if curl -fsS -A 'rustxng-release-workflow' "https://crates.io/api/v1/crates/rustxng/$version" > /dev/null; then
+            echo "rustxng $version is already on crates.io; nothing to publish." >&2
+            exit 0
+          fi
+          cargo publish --locked

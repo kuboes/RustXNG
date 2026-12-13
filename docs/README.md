@@ -29,7 +29,7 @@ RustXNG の文書は目的別に分かれています。初めての場合は RE
 ## API とエージェント
 
 - [openapi.yaml](openapi.yaml): JSON API の仕様（`tools/test_openapi.py` がコードとの不一致を検出）
-- [CONTENT-API.md](CONTENT-API.md): `/map`・`/extract`・`/mcp`（サイト列挙、構造化抽出、HTTP の MCP）
+- [CONTENT-API.md](CONTENT-API.md): `/map`・`/extract`・`/scrape`・`/crawl`・`/mcp`（サイト列挙、構造化抽出、ページ取得、サイト内クロール、HTTP の MCP）
 - [AGENT-OUTPUT.md](AGENT-OUTPUT.md): MCP の出力契約とトークン予算
 - [BENCHMARK-MULTILINGUAL.md](BENCHMARK-MULTILINGUAL.md): 多言語の品質評価セットと実行手順
 - [RANKING-QUALITY.md](RANKING-QUALITY.md): ランキング項と重複排除の変更、既定値の根拠、オフライン回帰
@@ -43,13 +43,13 @@ RustXNG の文書は目的別に分かれています。初めての場合は RE
 ## 開発とエンジニアリング記録
 
 - [CONTRIBUTING.md](../CONTRIBUTING.md): 貢献の手順
-- [engineering/ROADMAP.md](engineering/ROADMAP.md): Phase 1〜5 の計画と達成状況
-- [engineering/EXECUTION_STATE.md](engineering/EXECUTION_STATE.md): 現在の作業状態（再開用）
-- [engineering/AUDIT.md](engineering/AUDIT.md): 旧監査の再判定と新規指摘
+- [engineering/CURRENT_STATE.md](engineering/CURRENT_STATE.md): 現行バージョンの構成・公開エンドポイント・検証結果
+- [engineering/ROADMAP.md](engineering/ROADMAP.md): v0.40.0〜v1.0.0 のロードマップと各マイルストーンの到達条件
+- [engineering/SSRF-MATRIX.md](engineering/SSRF-MATRIX.md): 外部接続経路ごとの宛先・リダイレクト検証一覧
 - [engineering/DECISIONS.md](engineering/DECISIONS.md): 設計判断（ADR）
 - [engineering/RISKS.md](engineering/RISKS.md): 未解決事項と追跡項目
-- [engineering/RELEASE-PLAN.md](engineering/RELEASE-PLAN.md): 未コミット変更のリリース単位
-- [engineering/final-audit/](engineering/final-audit/): 独立監査向けの資料一式
+- [engineering/EXECUTION_STATE.md](engineering/EXECUTION_STATE.md) / [engineering/AUDIT.md](engineering/AUDIT.md) / [engineering/RELEASE-PLAN.md](engineering/RELEASE-PLAN.md): v0.32.0 整備時の監査・分割記録
+- [engineering/final-audit/](engineering/final-audit/): 独立監査向けの過去スナップショット資料一式
 
 ## 移植の記録
 

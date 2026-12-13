@@ -175,6 +175,11 @@ pub struct McpSettings {
     /// transport default (loopback only), which is what a local instance
     /// wants; a reverse proxy has to name its public host here.
     pub allowed_hosts: Vec<String>,
+    /// Shared secret required as `Authorization: Bearer <token>` on `/mcp`.
+    /// Empty keeps the endpoint open — fine for loopback, wrong for a
+    /// public deployment: set this or front the endpoint with an
+    /// authenticating proxy.
+    pub auth_token: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -1239,6 +1244,14 @@ impl Settings {
                 "search.timeout_limit must be a finite positive duration".into(),
             ));
         }
+        if !self.search.early_stop_grace.is_finite()
+            || self.search.early_stop_grace < 0.0
+            || std::time::Duration::try_from_secs_f64(self.search.early_stop_grace).is_err()
+        {
+            return Err(SettingsError::Validation(
+                "search.early_stop_grace must be a finite non-negative duration".into(),
+            ));
+        }
         if self.outgoing.request_timeout <= 0.0 || self.outgoing.max_request_timeout <= 0.0 {
             return Err(SettingsError::Validation(
                 "outgoing timeouts must be positive".into(),
@@ -1504,6 +1517,12 @@ impl Settings {
         if !loopback && !self.server.limiter.is_enabled() {
             warnings.push(
                 "server.bind_address is not loopback while server.limiter is disabled".to_string(),
+            );
+        }
+        if !loopback && self.mcp.http && self.mcp.auth_token.trim().is_empty() {
+            warnings.push(
+                "server.bind_address is not loopback while mcp.http = true without mcp.auth_token"
+                    .to_string(),
             );
         }
         if !self.general.enable_metrics {
@@ -2547,6 +2566,36 @@ engines:
     }
 
     #[test]
+    fn public_http_mcp_without_a_token_is_warned_about() {
+        const WARNING: &str =
+            "server.bind_address is not loopback while mcp.http = true without mcp.auth_token";
+        let mut settings = Settings::defaults();
+        settings.server.bind_address = "0.0.0.0".into();
+        settings.mcp.http = true;
+        settings.mcp.auth_token.clear();
+        assert!(
+            settings.warnings().iter().any(|warning| warning == WARNING),
+            "{:?}",
+            settings.warnings()
+        );
+
+        settings.mcp.auth_token = "s3cret".into();
+        assert!(
+            !settings.warnings().iter().any(|warning| warning == WARNING),
+            "{:?}",
+            settings.warnings()
+        );
+
+        settings.mcp.auth_token.clear();
+        settings.server.bind_address = "127.0.0.1".into();
+        assert!(
+            !settings.warnings().iter().any(|warning| warning == WARNING),
+            "{:?}",
+            settings.warnings()
+        );
+    }
+
+    #[test]
     fn unimplemented_settings_are_reported_once_each() {
         let mut settings = Settings::defaults();
         settings.general.debug = true;
@@ -2767,6 +2816,24 @@ engines:
             assert!(
                 settings.validate().is_err(),
                 "search.timeout_limit = {value} ({name}) must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn early_stop_grace_must_be_finite_nonnegative_and_representable() {
+        let mut valid = Settings::defaults();
+        valid.search.early_stop_grace = 0.0;
+        valid.validate().expect("zero is a valid grace period");
+
+        for value in ["-1.0", "inf", "-inf", "nan", "1e300"] {
+            let settings = merged_toml(&format!("[search]\nearly_stop_grace = {value}\n"));
+            let error = settings
+                .validate()
+                .expect_err("invalid early_stop_grace must be rejected");
+            assert_eq!(
+                error.to_string(),
+                "invalid settings: search.early_stop_grace must be a finite non-negative duration"
             );
         }
     }

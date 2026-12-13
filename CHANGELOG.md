@@ -3,6 +3,42 @@
 
 このファイルの形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に従います。バージョニング方針は本文末尾の「セマンティックバージョニング」を参照してください。
 
+## [0.40.1](https://github.com/RustXNG/RustXNG/compare/v0.40.0...v0.40.1) (2026-11-25)
+
+### Bug Fixes
+
+* **Extraction:** Excluded `<pre>`, `<table>`, and `<math>` elements marked as hidden, skipped hidden inline elements inside `<pre>`, and ignored `<article>` / `<main>` containers nested inside hidden or boilerplate sections. ([#154](https://github.com/RustXNG/RustXNG/issues/154))
+* **Search and research:** Reused a no-redirect HTTP client with a 16 MiB body cap for embeddings and scored single local-index hits during semantic re-ranking. Executed `/research` sub-queries concurrently, localized fallback query suffixes for Japanese and Korean, and recorded `llm_used` only when an LLM request succeeded.
+* **Local index and container:** Added Korean Hangul and extended CJK codepoint ranges to local-index bigram and mixed-script search. Shipped `rustxng-index`, `rustxng-wikidump`, and `ca-certificates` in `Dockerfile`.
+* **Documentation:** Updated container image references to `ghcr.io/rustxng/rustxng:latest`, updated the `standard` profile count to 35, and synchronized Japanese and Korean README coverage of `/mcp`, `scrape_page`, `/scrape`, `/crawl`, `/map`, `/extract`, and `--check-engines`.
+
+### Security
+
+* **Privacy and MCP:** Stopped forwarding client `Referer` headers in `/image_proxy`. Routed Streamable HTTP `/mcp` through the shared rate limiter and status metrics, compared Bearer tokens via fixed-size SHA-256 digests, and warned when `mcp.http` is enabled on a non-loopback address without `mcp.auth_token`.
+
+## [0.40.0](https://github.com/RustXNG/RustXNG/compare/v0.32.0...v0.40.0) (2026-11-25)
+
+### Features
+
+* **Search:** Added `--check-engines`, suspension reasons and remaining durations, and a per-engine circuit breaker. Exposed engine health in `/stats` and `/metrics`, and circuit policy in `--check-config`. Enabled the MDN search API by default and passed the query language to it. ([#155](https://github.com/RustXNG/RustXNG/pull/155), [#159](https://github.com/RustXNG/RustXNG/pull/159), [#160](https://github.com/RustXNG/RustXNG/pull/160), [#165](https://github.com/RustXNG/RustXNG/pull/165))
+* **Ranking and evaluation:** Added cross-engine agreement and title/snippet matching, normalized AMP and print URLs, and merged near-duplicate results. Added a 60-question Japanese, Korean and English benchmark, recorded-result ranking tests, and a latency benchmark. ([#155](https://github.com/RustXNG/RustXNG/pull/155), [#159](https://github.com/RustXNG/RustXNG/pull/159), [#162](https://github.com/RustXNG/RustXNG/pull/162))
+* **Local index:** Added incremental refresh with `--since`, scoped deletion sync with `--prune-missing`, and scheduled crawls with persistent backoff. Combined BM25 and semantic scores in the merged search score. ([#159](https://github.com/RustXNG/RustXNG/pull/159), [#161](https://github.com/RustXNG/RustXNG/pull/161))
+* **Content API and MCP:** Added `/map`, `/extract`, `/scrape` (including batches of up to 16 URLs), and bounded same-origin `/crawl`. Added the MCP `scrape_page` tool and opt-in Streamable HTTP at `/mcp` alongside stdio. ([#159](https://github.com/RustXNG/RustXNG/pull/159), [#165](https://github.com/RustXNG/RustXNG/pull/165))
+
+### Bug Fixes
+
+* **Search and configuration:** Restored search when DNS returns both public and non-public addresses. Fixed category strings being split into characters, corrected the category tabs setting, and shortened CAPTCHA suspensions with backoff. Ended the wait for slow engines once enough results arrive, kept waiting for sparse categories, and added startup validation of `search.early_stop_grace`. Sent numeric first-page parameters to MDN and Packagist. ([#155](https://github.com/RustXNG/RustXNG/pull/155), [#157](https://github.com/RustXNG/RustXNG/pull/157), [#159](https://github.com/RustXNG/RustXNG/pull/159), [#165](https://github.com/RustXNG/RustXNG/pull/165))
+* **Retrieval and observability:** Passed original markup to `/extract` and `/map`, honored declared character encodings, reported engine health from startup, detected Korean queries from Hangul, and isolated engine panics as individual failures. Preserved autocomplete provider order, localized scientific notation, and included `raw_content_status` and `raw_content_error` in HTTP JSON. ([#163](https://github.com/RustXNG/RustXNG/pull/163), [#165](https://github.com/RustXNG/RustXNG/pull/165), [#139](https://github.com/RustXNG/RustXNG/pull/139), [#140](https://github.com/RustXNG/RustXNG/pull/140), [#144](https://github.com/RustXNG/RustXNG/pull/144))
+* **Result merging:** Preserved source provenance and matching engine/position pairs, corrected host comparisons, and kept all fields of the winning representative together. ([#164](https://github.com/RustXNG/RustXNG/pull/164), [#167](https://github.com/RustXNG/RustXNG/pull/167))
+* **Network and research:** Refetched when cache revalidation redirected to a different resource, and fell back to the original question when a research planner returned invalid or empty queries. ([#145](https://github.com/RustXNG/RustXNG/pull/145), [#146](https://github.com/RustXNG/RustXNG/pull/146))
+* **Release audit:** Prevented `rustxng-index --prune-missing` from deleting documents after an incomplete crawl and made `--dry-run` read-only. Declared the MCP `scrape_page` output schema and documented `/stats/errors` in OpenAPI.
+
+### Security
+
+* **Dependencies:** Updated `libz-sys` for RUSTSEC-2026-0544, `url` for RUSTSEC-2026-0592, and `cookie` for RUSTSEC-2026-0594. Updated `rusqlite` to 0.43.0 for upstream memory-safety and panic fixes, and retained the time-limited maintenance advisory exception for `chrono`. ([#158](https://github.com/RustXNG/RustXNG/pull/158), [#143](https://github.com/RustXNG/RustXNG/pull/143))
+* **Network and rate limits:** Audited 17 outbound paths, validated release downloader redirects individually, and checked `/crawl` redirect destinations before proceeding. Split rate limits for JSON, CSV and RSS requests from HTML bot checks. ([#155](https://github.com/RustXNG/RustXNG/pull/155), [#159](https://github.com/RustXNG/RustXNG/pull/159))
+* **Input handling:** Added six fuzz targets, bounded RESP allocation and nesting, and handled invalid UTF-8 in RESP headers without panicking. ([#159](https://github.com/RustXNG/RustXNG/pull/159))
+
 ## [0.32.0](https://github.com/RustXNG/RustXNG/compare/v0.31.2...v0.32.0) (2026-11-16)
 
 
